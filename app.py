@@ -10,6 +10,7 @@ import asyncio
 import threading
 import importlib
 import json
+import html
 
 try:
     import altair as alt
@@ -142,10 +143,18 @@ div[data-testid="stTextInput"] input::placeholder { color: #adb5bd; }
 [data-testid="stExpander"] details { background: #ffffff; border: 1px solid #eff0f2; border-radius: 6px; }
 [data-testid="stAlert"] * { color: #343a40 !important; }
 
+/* Yellow highlight boxes (replace green success boxes) */
+.ybox { background: #ffd84d; border: 1px solid #f2b705; border-left: 5px solid #f8b425; border-radius: 6px; padding: 12px 16px; margin: 6px 0 10px 0; color: #3d2f00 !important; font-weight: 700; font-size: 14px; line-height: 1.4; }
+.ybox * { color: #3d2f00 !important; }
+
 /* Footer */
 .footer { border-top: 1px solid #e9ecef; padding-top: 20px; margin-top: 50px; text-align: center; color: #74788d; font-size: 12px; }
 </style>
 """, unsafe_allow_html=True)
+
+# Yellow highlight box (used instead of green success boxes)
+def success_box(message):
+    st.markdown(f"<div class='ybox'>{html.escape(str(message))}</div>", unsafe_allow_html=True)
 
 # =====================================================
 # SESSION STATE
@@ -863,7 +872,7 @@ def show_live_results(products, query):
         col1.metric("🏆 Lowest Found Price", f"₹{lowest['price']:,.0f}", lowest.get("source", ""))
         col2.metric("Highest Found Price", f"₹{highest['price']:,.0f}")
         col3.metric("Potential Difference", f"₹{(highest['price']-lowest['price']):,.0f}" if len(priced)>1 else "₹0")
-        st.success(f"Lowest listed price: ₹{lowest['price']:,.0f} at {lowest.get('source','Unknown seller')}")
+        success_box(f"Lowest listed price: ₹{lowest['price']:,.0f} at {lowest.get('source','Unknown seller')}")
     show_price_charts(products)
     st.markdown("### 📊 Price Comparison")
     for product in products:
@@ -893,7 +902,7 @@ def show_live_results(products, query):
                 if product.get("mrp") is not None and product.get("price") is not None and product["mrp"] > product["price"]:
                     st.write(f"MRP: ₹{product['mrp']:,.0f}")
                 if product.get("discount"):
-                    st.success(f"Discount: {product['discount']}")
+                    success_box(f"Discount: {product['discount']}")
                 if product.get("rating"):
                     st.write(f"⭐ Rating: {product['rating']}")
                 if product.get("reviews"):
@@ -919,7 +928,7 @@ def show_croma_results(products, query):
     priced = [p for p in products if p.get("price") is not None]
     if priced:
         lowest = min(priced, key=lambda p: p["price"])
-        st.success(f"Lowest Croma price found: ₹{lowest['price']:,.0f}")
+        success_box(f"Lowest Croma price found: ₹{lowest['price']:,.0f}")
     for product in products:
         with st.container(border=True):
             st.markdown("<span class='pcard-marker'></span>", unsafe_allow_html=True)
@@ -939,7 +948,7 @@ def show_croma_results(products, query):
                 if product.get("mrp") is not None:
                     st.write(f"MRP: ₹{product['mrp']:,.0f}")
                 if product.get("discount"):
-                    st.success(f"Discount: {product['discount']}")
+                    success_box(f"Discount: {product['discount']}")
                 if product.get("rating"):
                     st.write(f"⭐ Rating: {product['rating']}")
                 if product.get("reviews"):
@@ -974,7 +983,7 @@ def show_mcp_results(products, query, error=None, status=None):
                 if info is None:
                     st.info(f"{label}: not searched")
                 elif info.get("count"):
-                    st.success(f"{label}: {info['count']} listing(s)")
+                    success_box(f"{label}: {info['count']} listing(s)")
                 elif info.get("error"):
                     st.warning(f"{label}: no results (search error)")
                 else:
@@ -1101,7 +1110,7 @@ elif menu == "🔍 Compare Products":
                 st.warning("Please enter a product name.")
             else:
                 found = run_product_search(product_name.strip())
-                st.success(f"{len(found or [])} retailer-filtered listings returned.")
+                success_box(f"{len(found or [])} retailer-filtered listings returned.")
         if st.session_state.mcp_query:
             show_mcp_results(st.session_state.mcp_results, st.session_state.mcp_query, st.session_state.mcp_error, st.session_state.retailer_status)
     else:
@@ -1118,7 +1127,7 @@ elif menu == "🔍 Compare Products":
             else:
                 st.session_state.product_url = product["url"]
                 st.session_state.custom_affiliate_url = product["url"]
-                st.success(f"Valid {product['platform']} product URL.")
+                success_box(f"Valid {product['platform']} product URL.")
                 st.markdown("### 🔗 Your Submitted Product")
                 st.caption("This button opens the exact product URL you entered.")
                 if product["url"].startswith(("https://", "http://")):
