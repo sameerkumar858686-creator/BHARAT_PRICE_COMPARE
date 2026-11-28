@@ -12,3 +12,4 @@ pydantic
 rapidfuzz
 pillow
 serpapi
+mcp
