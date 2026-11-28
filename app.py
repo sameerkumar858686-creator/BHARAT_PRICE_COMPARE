@@ -7,14 +7,39 @@ from urllib.parse import urlparse, unquote, parse_qs, urlencode, urlunparse, quo
 from datetime import datetime
 from dotenv import load_dotenv
 import asyncio
+import threading
+import importlib
 import json
 
+# =====================================================
+# MCP SDK IMPORTS (compatible with newer SDK versions)
+# =====================================================
+MCP_IMPORT_ERROR = ""
+MCP_SDK_AVAILABLE = False
+ClientSession = None
+_mcp_transport = None
+
 try:
-    from mcp import ClientSession
-    from mcp.client.streamable_http import streamablehttp_client
-    MCP_SDK_AVAILABLE = True
-except ImportError:
+    from mcp import ClientSession  # type: ignore
+    # Newer SDKs expose `streamable_http_client`; older ones `streamablehttp_client`.
+    for _module_name, _func_name in (
+        ("mcp.client.streamable_http", "streamable_http_client"),
+        ("mcp.client.streamable_http", "streamablehttp_client"),
+    ):
+        try:
+            _module = importlib.import_module(_module_name)
+            _candidate = getattr(_module, _func_name, None)
+            if _candidate is not None:
+                _mcp_transport = _candidate
+                break
+        except Exception as _exc:  # keep trying other names
+            MCP_IMPORT_ERROR = f"{type(_exc).__name__}: {_exc}"
+    MCP_SDK_AVAILABLE = _mcp_transport is not None
+    if not MCP_SDK_AVAILABLE and not MCP_IMPORT_ERROR:
+        MCP_IMPORT_ERROR = "Streamable HTTP client function not found in installed MCP SDK."
+except Exception as _exc:
     MCP_SDK_AVAILABLE = False
+    MCP_IMPORT_ERROR = f"{type(_exc).__name__}: {_exc}"
 
 # =====================================================
 # BHARAT PRICE COMPARE - PriceInIndia MCP retailer integration
@@ -35,11 +60,18 @@ AMAZON_ASSOCIATE_TAG = secret_or_env("AMAZON_ASSOCIATE_TAG")
 APISH_KEY = secret_or_env("APISH_KEY")
 CROMA_API_URL = "https://api.api.sh/croma/v1/search"
 PRICEININDIA_MCP_URL = "https://mcp.priceinindia.website/mcp"
+# Retailers fetched through the PriceInIndia MCP server (Croma uses its own direct API).
 SUPPORTED_STORES = {
     "Amazon India": "amazon.in",
     "Flipkart": "flipkart.com",
     "Reliance Digital": "reliancedigital.in",
 }
+RETAILER_ALIASES = {
+    "Amazon India": ("amazon.in", "amazon"),
+    "Flipkart": ("flipkart.com", "flipkart"),
+    "Reliance Digital": ("reliancedigital.in", "reliancedigital", "reliance digital"),
+}
+ALL_RETAILER_LABELS = ["Amazon India", "Flipkart", "Reliance Digital", "Croma"]
 
 # =====================================================
 # CUSTOM CSS
@@ -75,7 +107,7 @@ for key, initial in {
     "product_url": "", "search_history": [], "live_results": [], "last_query": "",
     "custom_affiliate_url": "", "croma_results": [], "croma_error": "", "croma_query": "",
     "url_comparison_results": [], "url_comparison_query": "",
-    "mcp_results": [], "mcp_query": "", "mcp_error": ""
+    "mcp_results": [], "mcp_query": "", "mcp_error": "", "retailer_status": {}
 }.items():
     if key not in st.session_state:
         st.session_state[key] = initial
@@ -85,7 +117,7 @@ for key, initial in {
 # =====================================================
 PLATFORMS = {
     "flipkart.com": "Flipkart", "amazon.in": "Amazon India",
-    "reliancedigital.in": "Reliance Digital"
+    "reliancedigital.in": "Reliance Digital", "croma.com": "Croma"
 }
 
 def analyze_product_url(url):
@@ -123,6 +155,9 @@ def extract_product_details_from_url(url):
             title_path = path
         title = re.sub(r"^/", "", title_path)
     else:
+        # Flipkart / Croma style: /product-name/p/<id>   Reliance style: /product/name/<id>
+        path = re.sub(r"/p/[A-Za-z0-9]+/?$", "", path)
+        path = re.sub(r"/\d{6,}/?$", "", path)
         title = path
     title = re.sub(r"[-_/]+", " ", title)
     title = re.sub(r"\b(?:dp|gp|product|products|item|ref|tag)\b", " ", title, flags=re.I)
@@ -134,7 +169,7 @@ def product_query_from_url(url):
     return extract_product_details_from_url(url).get("title", "")
 
 
-_STOPWORDS = {"for","with","and","the","of","in","on","by","from","to","new","best","buy","online","india","amazon","flipkart","product","men","women","unisex","pack","pcs","piece","pieces"}
+_STOPWORDS = {"for","with","and","the","of","in","on","by","from","to","new","best","buy","online","india","amazon","flipkart","croma","reliance","digital","product","men","women","unisex","pack","pcs","piece","pieces"}
 
 def _title_tokens(text):
     words = re.findall(r"[a-z0-9]+", (text or "").lower())
@@ -160,8 +195,84 @@ def filter_comparison_matches(anchor_title, results, minimum_score=0.48):
     return kept
 
 # =====================================================
+# PRICE HELPERS + AFFILIATE LINKS
+# =====================================================
+def parse_price(price_text):
+    if price_text is None:
+        return None
+    if isinstance(price_text, bool):
+        return None
+    if isinstance(price_text, (int, float)):
+        return float(price_text)
+    if isinstance(price_text, dict):
+        for k in ("value", "amount", "price", "selling_price"):
+            if k in price_text:
+                return parse_price(price_text[k])
+        return None
+    text = str(price_text).replace(",", "")
+    match = re.search(r"\d+(?:\.\d+)?", text)
+    if not match:
+        return None
+    try:
+        return float(match.group(0))
+    except (ValueError, TypeError):
+        return None
+
+def convert_to_affiliate_link(original_url):
+    if not original_url:
+        return original_url, False, "No URL"
+    if not AMAZON_ASSOCIATE_TAG:
+        return original_url, False, "Affiliate tag not configured"
+    try:
+        parsed = urlparse(original_url)
+        domain = (parsed.hostname or "").lower().removeprefix("www.")
+        if not (domain == "amazon.in" or domain.endswith(".amazon.in")):
+            return original_url, False, "Standard Link"
+        params = parse_qs(parsed.query, keep_blank_values=True)
+        params["tag"] = [AMAZON_ASSOCIATE_TAG]
+        return urlunparse(parsed._replace(query=urlencode(params, doseq=True))), True, "Amazon Affiliate"
+    except Exception:
+        return original_url, False, "Standard Link"
+
+def _sort_by_price(products):
+    products.sort(key=lambda p: p.get("price") if p.get("price") is not None else float("inf"))
+    return products
+
+def _dedupe_products(products):
+    unique, seen = [], set()
+    for item in products:
+        title_key = re.sub(r"\s+", " ", str(item.get("title", "")).strip().lower())
+        link_key = str(item.get("link", "")).strip().lower().split("?")[0].rstrip("/")
+        keys = {("l", item.get("source", "").lower(), link_key)} if link_key else set()
+        keys.add(("t", item.get("source", "").lower(), title_key, item.get("price")))
+        if any(k in seen for k in keys):
+            continue
+        seen.update(keys)
+        unique.append(item)
+    return unique
+
+# =====================================================
 # PRICEININDIA MCP - AMAZON / FLIPKART / RELIANCE DIGITAL
 # =====================================================
+def _run_async(coro_factory):
+    """Run an async job safely from Streamlit (works even if an event loop is already running)."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro_factory())
+    box = {}
+    def worker():
+        try:
+            box["value"] = asyncio.run(coro_factory())
+        except BaseException as exc:  # noqa: BLE001
+            box["error"] = exc
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join()
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
 
 def _mcp_payload_to_products(result):
     """Extract product records from MCP structured/text result payloads."""
@@ -182,11 +293,19 @@ def _mcp_payload_to_products(result):
             for item in obj:
                 walk(item)
         elif isinstance(obj, dict):
-            if any(k in obj for k in ("title", "name", "product_name")) and any(k in obj for k in ("price", "selling_price", "url", "link", "product_url")):
+            if any(k in obj for k in ("title", "name", "product_name")) and any(k in obj for k in ("price", "selling_price", "sale_price", "extracted_price", "url", "link", "product_url", "product_link")):
                 found.append(obj)
             else:
                 for value in obj.values():
                     walk(value)
+        elif isinstance(obj, str):
+            # Some servers return JSON encoded as a string inside a field.
+            stripped = obj.strip()
+            if stripped[:1] in "[{":
+                try:
+                    walk(json.loads(stripped))
+                except (ValueError, TypeError):
+                    pass
     for payload in payloads:
         walk(payload)
     deduped, seen = [], set()
@@ -200,21 +319,52 @@ def _mcp_payload_to_products(result):
     return deduped
 
 
-def _normalize_mcp_product(item, retailer_label):
+def _clean_image(image):
+    if isinstance(image, list):
+        image = image[0] if image else ""
+    if isinstance(image, dict):
+        image = image.get("url") or image.get("src") or image.get("link") or ""
+    image = str(image or "").strip()
+    if image.startswith("//"):
+        image = "https:" + image
+    return image if image.startswith(("https://", "http://")) else ""
+
+
+def _clean_link(link, domain=""):
+    link = str(link or "").strip()
+    if not link:
+        return ""
+    if link.startswith("//"):
+        return "https:" + link
+    if link.startswith(("https://", "http://")):
+        return link
+    if link.startswith("/") and domain:
+        return f"https://www.{domain}{link}"
+    if link.startswith("www."):
+        return "https://" + link
+    return link
+
+
+def _normalize_mcp_product(item, retailer_label, domain=""):
     title = str(item.get("title") or item.get("name") or item.get("product_name") or "Product")
     price_raw = item.get("price", item.get("selling_price", item.get("sale_price", item.get("extracted_price"))))
     price = parse_price(price_raw)
-    link = str(item.get("link") or item.get("url") or item.get("product_url") or item.get("product_link") or "")
-    image = item.get("image") or item.get("image_url") or item.get("thumbnail") or item.get("img") or ""
+    link = _clean_link(item.get("link") or item.get("url") or item.get("product_url") or item.get("product_link"), domain)
+    image = _clean_image(item.get("image") or item.get("image_url") or item.get("thumbnail") or item.get("img") or item.get("images"))
     mrp = parse_price(item.get("mrp") or item.get("original_price") or item.get("list_price"))
     discount = item.get("discount") or item.get("discount_percent") or item.get("discount_text") or ""
     if isinstance(discount, (int, float)):
         discount = f"{discount:g}%"
+    if not discount and price is not None and mrp and mrp > price:
+        discount = f"{round((mrp - price) / mrp * 100)}% off"
+    affiliate_link, is_affiliate, affiliate_type = convert_to_affiliate_link(link)
+    evidence = " ".join(str(item.get(k) or "") for k in ("store", "retailer", "seller", "source", "domain", "platform"))
     return {
         "title": title, "price": price,
-        "price_text": str(price_raw or (f"₹{price:,.0f}" if price is not None else "")),
-        "mrp": mrp, "discount": discount, "source": retailer_label, "retailer_evidence": str(item.get("store") or item.get("retailer") or item.get("source") or item.get("domain") or ""), "link": link,
-        "affiliate_link": link, "is_affiliate": False, "affiliate_type": "Standard Link",
+        "price_text": f"₹{price:,.0f}" if price is not None else str(price_raw or ""),
+        "mrp": mrp, "discount": discount, "source": retailer_label,
+        "retailer_evidence": evidence, "link": link,
+        "affiliate_link": affiliate_link, "is_affiliate": is_affiliate, "affiliate_type": affiliate_type,
         "thumbnail": image, "rating": item.get("rating"),
         "reviews": item.get("reviews") or item.get("review_count"),
         "delivery": item.get("delivery") or "", "brand": item.get("brand") or "",
@@ -223,98 +373,139 @@ def _normalize_mcp_product(item, retailer_label):
     }
 
 
-async def _search_priceinindia_store_async(query, store_domain, retailer_label):
+def _belongs_to_retailer(item, label, domain):
+    """Strict retailer check so a product is never shown under the wrong store."""
+    aliases = RETAILER_ALIASES.get(label, (domain,))
+    host = (urlparse(item.get("link", "")).hostname or "").lower().removeprefix("www.")
+    if host:
+        return host == domain or host.endswith("." + domain)
+    evidence = (item.get("retailer_evidence") or "").lower()
+    return any(alias in evidence for alias in aliases) if evidence else False
+
+
+def _tool_input_properties(tool):
+    schema = getattr(tool, "inputSchema", None) or getattr(tool, "input_schema", None) or {}
+    if isinstance(schema, dict):
+        props = schema.get("properties")
+        if isinstance(props, dict):
+            return props
+    return {}
+
+
+def _build_search_arguments(props, query, store_domain, label, with_store=True):
+    """Build tool arguments that match the server's real input schema."""
+    if props:
+        args = {}
+        for q_key in ("query", "q", "search", "keyword", "product_name", "name"):
+            if q_key in props:
+                args[q_key] = query
+                break
+        else:
+            args["query"] = query
+        if with_store and "store" in props:
+            enum = props["store"].get("enum") if isinstance(props["store"], dict) else None
+            value = store_domain
+            if enum:
+                aliases = RETAILER_ALIASES.get(label, (store_domain,))
+                picked = next((e for e in enum if any(a in str(e).lower() for a in aliases)), None)
+                value = picked if picked is not None else store_domain
+            args["store"] = value
+        if "per_page" in props:
+            args["per_page"] = 20
+        if "page" in props:
+            args["page"] = 1
+        return args
+    args = {"query": query, "per_page": 20}
+    if with_store:
+        args["store"] = store_domain
+    return args
+
+
+def _result_error_text(result):
+    parts = []
+    for content in getattr(result, "content", []) or []:
+        text_value = getattr(content, "text", None)
+        if text_value:
+            parts.append(str(text_value)[:200])
+    return " ".join(parts) or "MCP tool returned an error."
+
+
+async def _mcp_search_all_stores_async(query):
+    """One MCP session, one search_products call per retailer. Returns {label: (products, error)}."""
+    out = {label: ([], None) for label in SUPPORTED_STORES}
     if not MCP_SDK_AVAILABLE:
-        return [], "MCP SDK missing. Install it with: pip install mcp"
+        msg = "MCP SDK could not be loaded: " + (MCP_IMPORT_ERROR or "unknown import problem")
+        return {label: ([], msg) for label in SUPPORTED_STORES}
     try:
-        async with streamablehttp_client(PRICEININDIA_MCP_URL) as (read_stream, write_stream, _get_session_id):
+        # Transport yields (read, write[, get_session_id]) depending on SDK version.
+        async with _mcp_transport(PRICEININDIA_MCP_URL) as streams:
+            read_stream, write_stream = streams[0], streams[1]
             async with ClientSession(read_stream, write_stream) as session:
                 await session.initialize()
-                result = await session.call_tool("search_products", arguments={
-                    "query": query, "brand": "", "store": store_domain, "category": "",
-                    "min_price": None, "max_price": None, "sort": "relevance", "page": 1, "per_page": 20
-                })
-                if getattr(result, "isError", False):
-                    return [], "MCP tool returned an error."
-                records = _mcp_payload_to_products(result)
-                return [_normalize_mcp_product(item, retailer_label) for item in records], None
+                props = {}
+                try:
+                    tools_response = await session.list_tools()
+                    for tool in getattr(tools_response, "tools", []) or []:
+                        if getattr(tool, "name", "") == "search_products":
+                            props = _tool_input_properties(tool)
+                            break
+                except Exception:
+                    props = {}
+                for label, domain in SUPPORTED_STORES.items():
+                    try:
+                        records, last_error = [], None
+                        for with_store in (True, False):
+                            args = _build_search_arguments(props, query, domain, label, with_store)
+                            result = await session.call_tool("search_products", arguments=args)
+                            if getattr(result, "isError", False):
+                                last_error = _result_error_text(result)
+                                continue
+                            records = _mcp_payload_to_products(result)
+                            last_error = None
+                            if records:
+                                break
+                        products = [_normalize_mcp_product(r, label, domain) for r in records]
+                        out[label] = (products, last_error)
+                    except Exception as exc:  # per-retailer failure must not break others
+                        out[label] = ([], f"{type(exc).__name__}: {exc}")
+    except BaseException as exc:  # noqa: BLE001 - includes ExceptionGroup from anyio
+        inner = getattr(exc, "exceptions", None)
+        detail = f"{type(exc).__name__}: {exc}"
+        if inner:
+            detail = "; ".join(f"{type(e).__name__}: {e}" for e in inner)[:300]
+        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+            raise
+        return {label: ([], f"MCP connection failed ({detail})") for label in SUPPORTED_STORES}
+    return out
+
+
+def _search_priceinindia_with_status(query):
+    """Returns (products, status_by_retailer) for Amazon India, Flipkart and Reliance Digital."""
+    try:
+        raw = _run_async(lambda: _mcp_search_all_stores_async(query)) or {}
     except Exception as exc:
-        return [], f"{retailer_label}: {type(exc).__name__}: {exc}"
+        raw = {label: ([], f"{type(exc).__name__}: {exc}") for label in SUPPORTED_STORES}
+    products, status = [], {}
+    for label, domain in SUPPORTED_STORES.items():
+        retailer_products, error = raw.get(label, ([], "No response"))
+        kept = []
+        for item in retailer_products:
+            if not _belongs_to_retailer(item, label, domain):
+                continue
+            item["source"] = label
+            item["match_score"] = product_title_match_score(query, item.get("title", ""))
+            if item["match_score"] >= 0.42:
+                kept.append(item)
+        products.extend(kept)
+        status[label] = {"count": len(kept), "error": error or ""}
+    return _sort_by_price(_dedupe_products(products)), status
 
 
 def search_priceinindia_all_stores(query):
-    """Search the MCP server once per retailer, with store filters."""
-    if not MCP_SDK_AVAILABLE:
-        return [], "MCP SDK missing. Install it with: pip install mcp"
-    async def run_all():
-        return await asyncio.gather(*[
-            _search_priceinindia_store_async(query, domain, label)
-            for label, domain in SUPPORTED_STORES.items()
-        ], return_exceptions=True)
-    try:
-        responses = asyncio.run(run_all())
-    except RuntimeError as exc:
-        return [], f"Could not start async MCP requests: {exc}"
-    products, errors = [], []
-    for (label, domain), response in zip(SUPPORTED_STORES.items(), responses):
-        if isinstance(response, Exception):
-            errors.append(f"{label}: {response}")
-            continue
-        retailer_products, error = response
-        if error:
-            errors.append(error)
-        for item in retailer_products:
-            host = (urlparse(item.get("link", "")).hostname or "").lower().removeprefix("www.")
-            source_evidence = (item.get("retailer_evidence") or "").lower()
-            # Store-filtered query plus link/source evidence protects against cross-store noise.
-            retailer_match = (host == domain or host.endswith("." + domain)
-                             or domain in source_evidence
-                             or label.lower() in source_evidence)
-            title_score = product_title_match_score(query, item.get("title", ""))
-            item["match_score"] = title_score
-            if retailer_match and title_score >= 0.42:
-                products.append(item)
-    unique, seen = [], set()
-    for item in products:
-        key = (item.get("title", "").lower(), item.get("source", "").lower(), item.get("link", "").lower())
-        if key not in seen:
-            seen.add(key)
-            unique.append(item)
-    unique.sort(key=lambda item: item.get("price") if item.get("price") is not None else float("inf"))
-    return unique, " | ".join(errors) if errors else None
-
-
-
-# =====================================================
-# PRICE HELPERS + AFFILIATE LINKS
-# =====================================================
-def parse_price(price_text):
-    if price_text is None:
-        return None
-    if isinstance(price_text, (int, float)):
-        return float(price_text)
-    text = str(price_text).replace(",", "")
-    text = re.sub(r"[^\d.]", "", text)
-    try:
-        return float(text)
-    except (ValueError, TypeError):
-        return None
-
-def convert_to_affiliate_link(original_url):
-    if not original_url:
-        return original_url, False, "No URL"
-    if not AMAZON_ASSOCIATE_TAG:
-        return original_url, False, "Affiliate tag not configured"
-    try:
-        parsed = urlparse(original_url)
-        domain = (parsed.hostname or "").lower().removeprefix("www.")
-        if not (domain == "amazon.in" or domain.endswith(".amazon.in")):
-            return original_url, False, "Standard Link"
-        params = parse_qs(parsed.query, keep_blank_values=True)
-        params["tag"] = [AMAZON_ASSOCIATE_TAG]
-        return urlunparse(parsed._replace(query=urlencode(params, doseq=True))), True, "Amazon Affiliate"
-    except Exception:
-        return original_url, False, "Standard Link"
+    """Search the MCP server once per retailer, with store filters. Returns (products, error_text)."""
+    products, status = _search_priceinindia_with_status(query)
+    errors = [f"{label}: {info['error']}" for label, info in status.items() if info["error"]]
+    return products, " | ".join(errors) if errors else None
 
 # =====================================================
 # GOOGLE SHOPPING SEARCH
@@ -425,6 +616,25 @@ def search_croma_products(query):
     except (ValueError, TypeError, AttributeError) as exc:
         return [], f"Croma response parsing error: {exc}"
 
+
+def search_all_four_retailers(query):
+    """Main product-name workflow: Amazon India + Flipkart + Reliance Digital (MCP) + Croma (direct API).
+    Returns (products sorted low->high, status_by_retailer)."""
+    mcp_products, status = _search_priceinindia_with_status(query)
+    croma_raw, croma_error = search_croma_products(query)
+    croma_kept = []
+    for item in croma_raw:
+        link_host = (urlparse(str(item.get("link", ""))).hostname or "").lower().removeprefix("www.")
+        if link_host and not (link_host == "croma.com" or link_host.endswith(".croma.com")):
+            continue
+        item["source"] = "Croma"
+        item["match_score"] = product_title_match_score(query, item.get("title", ""))
+        if item["match_score"] >= 0.42:
+            croma_kept.append(item)
+    status["Croma"] = {"count": len(croma_kept), "error": croma_error or ""}
+    combined = _sort_by_price(_dedupe_products(mcp_products + croma_kept))
+    return combined, status
+
 # =====================================================
 # RESULT CARD DISPLAY
 # =====================================================
@@ -437,6 +647,7 @@ def show_live_results(products, query):
         return
     priced = [p for p in products if p.get("price") is not None]
     if priced:
+        priced = sorted(priced, key=lambda p: p["price"])
         lowest, highest = priced[0], priced[-1]
         col1, col2, col3 = st.columns(3)
         col1.metric("🏆 Lowest Found Price", f"₹{lowest['price']:,.0f}", lowest.get("source", ""))
@@ -449,21 +660,28 @@ def show_live_results(products, query):
         with st.container(border=True):
             col_img, col_info = st.columns([1, 3])
             with col_img:
-                if product.get("thumbnail"):
-                    st.image(product["thumbnail"], use_container_width=True)
+                image_url = product.get("thumbnail") or ""
+                if isinstance(image_url, str) and image_url.startswith(("https://", "http://")):
+                    st.image(image_url, use_container_width=True)
                 else:
                     st.write("🛍️")
             with col_info:
                 if is_lowest:
-                    st.markdown("### 🏆 BEST PRICE FOUND")
+                    st.markdown("### 🏆 BEST PRICE")
                 st.markdown(f"**{product.get('title','Product')}**")
                 st.write(f"**Seller:** {product.get('source','Unknown Seller')}")
                 if product.get("price") is not None:
                     st.markdown(f"## ₹{product['price']:,.0f}")
+                    if priced and len(priced) > 1 and not is_lowest:
+                        st.caption(f"₹{product['price'] - priced[0]['price']:,.0f} more than the best price")
                 elif product.get("price_text"):
                     st.write(f"**Price:** {product['price_text']}")
                 else:
                     st.warning("Price not available")
+                if product.get("mrp") is not None and product.get("price") is not None and product["mrp"] > product["price"]:
+                    st.write(f"MRP: ₹{product['mrp']:,.0f}")
+                if product.get("discount"):
+                    st.success(f"Discount: {product['discount']}")
                 if product.get("rating"):
                     st.write(f"⭐ Rating: {product['rating']}")
                 if product.get("reviews"):
@@ -528,20 +746,59 @@ def show_croma_results(products, query):
                             st.write(highlights)
 
 # =====================================================
-# PRICEININDIA MCP RESULTS
+# COMBINED RETAILER RESULTS (Amazon India • Flipkart • Reliance Digital • Croma)
 # =====================================================
-def show_mcp_results(products, query, error=None):
+def show_mcp_results(products, query, error=None, status=None):
     st.markdown("---")
-    st.subheader("🛍️ Amazon India • Flipkart • Reliance Digital")
-    st.caption(f"PriceInIndia MCP search: {query}")
+    st.subheader("🛍️ Amazon India • Flipkart • Reliance Digital • Croma")
+    st.caption(f"Live retailer search: {query}")
+    # Clear per-retailer status so a retailer with no data is never presented as successful.
+    if status:
+        status_cols = st.columns(len(ALL_RETAILER_LABELS))
+        for col, label in zip(status_cols, ALL_RETAILER_LABELS):
+            info = status.get(label)
+            with col:
+                if info is None:
+                    st.info(f"{label}: not searched")
+                elif info.get("count"):
+                    st.success(f"{label}: {info['count']} listing(s)")
+                elif info.get("error"):
+                    st.warning(f"{label}: no results (search error)")
+                else:
+                    st.info(f"{label}: no matching listings found")
     if products:
         show_live_results(products, query)
     else:
         st.warning("No retailer-filtered product listings were returned.")
-    if error:
+    diagnostics = []
+    if status:
+        diagnostics = [f"{label}: {info['error']}" for label, info in status.items() if info.get("error")]
+    elif error:
+        diagnostics = [error]
+    if diagnostics:
         with st.expander("Search diagnostics"):
-            st.caption(error)
+            for line in diagnostics:
+                st.caption(line)
 
+
+def run_product_search(query):
+    """Shared by Home and Compare Products pages: runs all four retailers and stores results."""
+    with st.spinner("Searching Amazon India, Flipkart, Reliance Digital and Croma..."):
+        try:
+            results, status = search_all_four_retailers(query)
+        except Exception as exc:  # never crash the app
+            results = []
+            status = {label: {"count": 0, "error": f"{type(exc).__name__}: {exc}"} for label in ALL_RETAILER_LABELS}
+    st.session_state.mcp_results = results or []
+    st.session_state.mcp_query = query
+    st.session_state.retailer_status = status
+    st.session_state.mcp_error = " | ".join(f"{k}: {v['error']}" for k, v in status.items() if v.get("error"))
+    st.session_state.live_results = []
+    st.session_state.croma_results = []
+    st.session_state.croma_error = status.get("Croma", {}).get("error", "")
+    st.session_state.last_query = query
+    st.session_state.search_history.append({"query": query, "time": datetime.now().strftime("%d-%m-%Y %H:%M")})
+    return results
 
 # =====================================================
 # SIDEBAR
@@ -556,7 +813,7 @@ with st.sidebar:
     for platform_name in PLATFORMS.values():
         st.write("🟢", platform_name)
     st.divider()
-    st.caption("Version 1.4.0 | PriceInIndia MCP Integration")
+    st.caption("Version 1.5.0 | PriceInIndia MCP + Croma Integration")
 
 # =====================================================
 # HOME PAGE
@@ -566,7 +823,7 @@ if menu == "🏠 Home":
     <div class="hero">
       <div class="hero-tag">SMART SHOPPING FOR EVERY INDIAN</div>
       <div class="hero-title">Don't Pay More.<br><span class="highlight">Find The Best Deal.</span></div>
-      <p>Compare products and prices across Amazon India, Flipkart and Reliance Digital.</p>
+      <p>Compare products and prices across Amazon India, Flipkart, Reliance Digital and Croma.</p>
     </div>
     """, unsafe_allow_html=True)
     st.markdown("## 🔍 Compare Any Product")
@@ -581,21 +838,13 @@ if menu == "🏠 Home":
         if not home_query.strip():
             st.warning("Please enter a product name.")
         else:
-            with st.spinner("Searching Amazon India, Flipkart and Reliance Digital via MCP..."):
-                mcp_results, mcp_error = search_priceinindia_all_stores(home_query)
-            st.session_state.mcp_results = mcp_results or []
-            st.session_state.mcp_query = home_query
-            st.session_state.mcp_error = mcp_error or ""
-            st.session_state.live_results = []
-            st.session_state.croma_results = []
-            st.session_state.last_query = home_query
-            st.session_state.search_history.append({"query": home_query, "time": datetime.now().strftime("%d-%m-%Y %H:%M")})
+            run_product_search(home_query.strip())
     if st.session_state.mcp_query:
-        show_mcp_results(st.session_state.mcp_results, st.session_state.mcp_query, st.session_state.mcp_error)
+        show_mcp_results(st.session_state.mcp_results, st.session_state.mcp_query, st.session_state.mcp_error, st.session_state.retailer_status)
     st.markdown("---")
     st.markdown("## ⚡ Powerful Features")
     feature_data = [
-        ("💰", "Price Comparison", "Compare listings from Amazon India, Flipkart and Reliance Digital."),
+        ("💰", "Price Comparison", "Compare listings from Amazon India, Flipkart, Reliance Digital and Croma."),
         ("🎟️", "Offers & Coupons", "Discover deals when available in search results."),
         ("🤖", "Product Matching", "Find products using shopping search results."),
         ("📉", "Price History", "Historical tracking will be added in a future update."),
@@ -632,18 +881,10 @@ elif menu == "🔍 Compare Products":
             if not product_name.strip():
                 st.warning("Please enter a product name.")
             else:
-                with st.spinner("Searching Amazon India, Flipkart and Reliance Digital via MCP..."):
-                    mcp_results, mcp_error = search_priceinindia_all_stores(product_name)
-                st.session_state.mcp_results = mcp_results or []
-                st.session_state.mcp_query = product_name
-                st.session_state.mcp_error = mcp_error or ""
-                st.session_state.live_results = []
-                st.session_state.croma_results = []
-                st.session_state.last_query = product_name
-                st.success(f"{len(mcp_results or [])} retailer-filtered listings returned.")
-                st.session_state.search_history.append({"query": product_name, "time": datetime.now().strftime("%d-%m-%Y %H:%M")})
-            if st.session_state.mcp_query:
-                show_mcp_results(st.session_state.mcp_results, st.session_state.mcp_query, st.session_state.mcp_error)
+                found = run_product_search(product_name.strip())
+                st.success(f"{len(found or [])} retailer-filtered listings returned.")
+        if st.session_state.mcp_query:
+            show_mcp_results(st.session_state.mcp_results, st.session_state.mcp_query, st.session_state.mcp_error, st.session_state.retailer_status)
     else:
         st.markdown("### 🔗 Analyze Shopping URL")
         compare_url = st.text_input("Enter Product URL", value=st.session_state.product_url, placeholder="https://www.amazon.in/...")
@@ -681,9 +922,9 @@ elif menu == "🔍 Compare Products":
                     queries.append(asin)
                 if extracted_query and extracted_query.lower() not in [q.lower() for q in queries]:
                     queries.append(extracted_query)
-                google_candidates, croma_candidates = [], []
-                google_search_error, croma_search_error = "", ""
-                with st.spinner("Searching Google Shopping and Croma for matching listings..."):
+                google_candidates, croma_candidates, mcp_candidates = [], [], []
+                google_search_error, croma_search_error, mcp_search_error = "", "", ""
+                with st.spinner("Searching Amazon India, Flipkart, Reliance Digital, Croma and Google Shopping for matching listings..."):
                     for candidate_query in queries[:2]:
                         g_results, g_error = search_live_products(candidate_query)
                         if g_error:
@@ -695,14 +936,17 @@ elif menu == "🔍 Compare Products":
                             croma_search_error = c_error
                         else:
                             croma_candidates.extend(c_results or [])
+                    if extracted_query:
+                        try:
+                            m_results, m_error = search_priceinindia_all_stores(extracted_query)
+                        except Exception as exc:
+                            m_results, m_error = [], str(exc)
+                        if m_error:
+                            mcp_search_error = m_error
+                        mcp_candidates.extend(m_results or [])
                 # Deduplicate combined candidates by title/source/link.
-                all_candidates = google_candidates + croma_candidates
-                unique_candidates, seen_keys = [], set()
-                for candidate in all_candidates:
-                    key = (candidate.get("title", "").strip().lower(), candidate.get("source", "").strip().lower(), candidate.get("link", "").strip())
-                    if key not in seen_keys:
-                        seen_keys.add(key)
-                        unique_candidates.append(candidate)
+                all_candidates = mcp_candidates + google_candidates + croma_candidates
+                unique_candidates = _dedupe_products(all_candidates)
                 matches = filter_comparison_matches(extracted_query, unique_candidates, minimum_score=0.48) if extracted_query else []
                 submitted_lower = product["url"].lower().rstrip("/")
                 matches = [m for m in matches if (m.get("link", "").lower().rstrip("/") != submitted_lower)]
@@ -710,8 +954,8 @@ elif menu == "🔍 Compare Products":
                 st.markdown("### 🌐 Cross-Store Comparison")
                 st.caption("Listings are filtered by title similarity. Verify model, specifications and seller before buying.")
                 if matches:
-                    google_matches = [p for p in matches if p.get("source") != "Croma"]
-                    croma_matches = [p for p in matches if p.get("source") == "Croma"]
+                    google_matches = _sort_by_price([p for p in matches if p.get("source") != "Croma"])
+                    croma_matches = _sort_by_price([p for p in matches if p.get("source") == "Croma"])
                     if google_matches:
                         show_live_results(google_matches, extracted_query)
                     if croma_matches:
@@ -726,6 +970,8 @@ elif menu == "🔍 Compare Products":
                     st.caption("Google Shopping note: " + google_search_error)
                 if croma_search_error:
                     st.caption("Croma note: " + croma_search_error)
+                if mcp_search_error:
+                    st.caption("Retailer search note: " + mcp_search_error)
                 st.code(product["url"])
 
 # =====================================================
@@ -733,7 +979,7 @@ elif menu == "🔍 Compare Products":
 # =====================================================
 elif menu == "🔥 Best Deals":
     st.title("🔥 Best Deals")
-    all_deals = list(st.session_state.live_results or []) + list(st.session_state.croma_results or [])
+    all_deals = list(st.session_state.live_results or []) + list(st.session_state.croma_results or []) + list(st.session_state.mcp_results or [])
     if all_deals:
         st.write("Deals from your most recent search:")
         priced = [p for p in all_deals if p.get("price") is not None]
