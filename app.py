@@ -345,12 +345,69 @@ def _clean_link(link, domain=""):
     return link
 
 
+_IMAGE_EXT = re.compile(r"\.(?:jpe?g|png|webp|gif|avif)(?:\?|$)", re.I)
+
+def _collect_urls(obj, key_path="", out=None, depth=0):
+    """Collect (key_path, url) pairs from any nesting level of a record."""
+    if out is None:
+        out = []
+    if depth > 4:
+        return out
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _collect_urls(v, f"{key_path}.{k}".lower(), out, depth + 1)
+    elif isinstance(obj, list):
+        for v in obj[:10]:
+            _collect_urls(v, key_path, out, depth + 1)
+    elif isinstance(obj, str):
+        s = obj.strip()
+        if s.startswith(("http://", "https://", "//")):
+            out.append((key_path, s))
+        elif s.startswith("/") and any(t in key_path for t in ("url", "link", "href", "image", "img", "thumb")):
+            out.append((key_path, s))
+    return out
+
+def _is_image_entry(path, url):
+    return any(t in path for t in ("image", "img", "thumb", "photo", "picture")) or bool(_IMAGE_EXT.search(url))
+
+def _find_link_and_image(item, domain=""):
+    entries = _collect_urls(item)
+    link, image = "", ""
+    # Explicit, well-known keys first
+    for k in ("link", "url", "product_url", "product_link", "productUrl", "buy_url", "buy_link",
+              "store_url", "store_link", "deeplink", "deep_link", "affiliate_url", "affiliate_link", "href", "pdp_url", "pdpUrl"):
+        v = item.get(k)
+        if isinstance(v, str) and v.strip():
+            link = _clean_link(v, domain)
+            break
+    if not link:
+        non_image = [(p, u) for p, u in entries if not _is_image_entry(p, u)]
+        preferred = [(p, u) for p, u in non_image if any(t in p for t in ("url", "link", "href", "deeplink", "buy"))]
+        pick = (preferred or non_image or [("", "")])[0][1]
+        link = _clean_link(pick, domain)
+    for k in ("image", "image_url", "imageUrl", "thumbnail", "thumb", "img", "images", "photo", "picture", "main_image"):
+        v = _clean_image(item.get(k))
+        if v:
+            image = v
+            break
+    if not image:
+        imgs = [u for p, u in entries if _is_image_entry(p, u)]
+        if imgs:
+            image = _clean_image(_clean_link(imgs[0], domain))
+    return link, image
+
+
 def _normalize_mcp_product(item, retailer_label, domain=""):
     title = str(item.get("title") or item.get("name") or item.get("product_name") or "Product")
     price_raw = item.get("price", item.get("selling_price", item.get("sale_price", item.get("extracted_price"))))
     price = parse_price(price_raw)
-    link = _clean_link(item.get("link") or item.get("url") or item.get("product_url") or item.get("product_link"), domain)
-    image = _clean_image(item.get("image") or item.get("image_url") or item.get("thumbnail") or item.get("img") or item.get("images"))
+    link, image = _find_link_and_image(item, domain)
+    product_id = str(item.get("product_id") or item.get("asin") or item.get("id") or "")
+    # Genuine Amazon India product page from an ASIN when the server gives no link.
+    if not link and retailer_label == "Amazon India":
+        asin_value = str(item.get("asin") or product_id).strip().upper()
+        if re.fullmatch(r"[A-Z0-9]{10}", asin_value):
+            link = f"https://www.amazon.in/dp/{asin_value}"
     mrp = parse_price(item.get("mrp") or item.get("original_price") or item.get("list_price"))
     discount = item.get("discount") or item.get("discount_percent") or item.get("discount_text") or ""
     if isinstance(discount, (int, float)):
@@ -358,7 +415,11 @@ def _normalize_mcp_product(item, retailer_label, domain=""):
     if not discount and price is not None and mrp and mrp > price:
         discount = f"{round((mrp - price) / mrp * 100)}% off"
     affiliate_link, is_affiliate, affiliate_type = convert_to_affiliate_link(link)
-    evidence = " ".join(str(item.get(k) or "") for k in ("store", "retailer", "seller", "source", "domain", "platform"))
+    evidence = " ".join(str(item.get(k) or "") for k in ("store", "retailer", "seller", "source", "domain", "platform", "merchant"))
+    try:
+        raw_sample = json.dumps(item, default=str, ensure_ascii=False)[:700]
+    except Exception:
+        raw_sample = str(item)[:700]
     return {
         "title": title, "price": price,
         "price_text": f"₹{price:,.0f}" if price is not None else str(price_raw or ""),
@@ -368,8 +429,8 @@ def _normalize_mcp_product(item, retailer_label, domain=""):
         "thumbnail": image, "rating": item.get("rating"),
         "reviews": item.get("reviews") or item.get("review_count"),
         "delivery": item.get("delivery") or "", "brand": item.get("brand") or "",
-        "product_id": item.get("product_id") or item.get("id") or "",
-        "highlights": item.get("highlights") or [],
+        "product_id": product_id,
+        "highlights": item.get("highlights") or [], "raw_sample": raw_sample,
     }
 
 
@@ -377,10 +438,16 @@ def _belongs_to_retailer(item, label, domain):
     """Strict retailer check so a product is never shown under the wrong store."""
     aliases = RETAILER_ALIASES.get(label, (domain,))
     host = (urlparse(item.get("link", "")).hostname or "").lower().removeprefix("www.")
-    if host:
-        return host == domain or host.endswith("." + domain)
     evidence = (item.get("retailer_evidence") or "").lower()
-    return any(alias in evidence for alias in aliases) if evidence else False
+    evidence_ok = any(alias in evidence for alias in aliases) if evidence else False
+    if host:
+        if host == domain or host.endswith("." + domain):
+            return True
+        # Redirect/tracking links from the MCP provider itself: trust only if the record names this retailer.
+        if host.endswith("priceinindia.website"):
+            return evidence_ok
+        return False
+    return evidence_ok
 
 
 def _tool_input_properties(tool):
@@ -464,8 +531,10 @@ async def _mcp_search_all_stores_async(query):
                             last_error = None
                             if records:
                                 break
+                            snippet = _result_error_text(result) if getattr(result, "content", None) else ""
+                            last_error = ("Server returned no parsable product records. " + snippet)[:240]
                         products = [_normalize_mcp_product(r, label, domain) for r in records]
-                        out[label] = (products, last_error)
+                        out[label] = (products, None if products else last_error)
                     except Exception as exc:  # per-retailer failure must not break others
                         out[label] = ([], f"{type(exc).__name__}: {exc}")
     except BaseException as exc:  # noqa: BLE001 - includes ExceptionGroup from anyio
@@ -489,6 +558,7 @@ def _search_priceinindia_with_status(query):
     for label, domain in SUPPORTED_STORES.items():
         retailer_products, error = raw.get(label, ([], "No response"))
         kept = []
+        sample = retailer_products[0].get("raw_sample", "") if retailer_products else ""
         for item in retailer_products:
             if not _belongs_to_retailer(item, label, domain):
                 continue
@@ -497,7 +567,7 @@ def _search_priceinindia_with_status(query):
             if item["match_score"] >= 0.42:
                 kept.append(item)
         products.extend(kept)
-        status[label] = {"count": len(kept), "error": error or ""}
+        status[label] = {"count": len(kept), "error": error or "", "sample": sample, "received": len(retailer_products)}
     return _sort_by_price(_dedupe_products(products)), status
 
 
@@ -775,10 +845,16 @@ def show_mcp_results(products, query, error=None, status=None):
         diagnostics = [f"{label}: {info['error']}" for label, info in status.items() if info.get("error")]
     elif error:
         diagnostics = [error]
-    if diagnostics:
+    samples = []
+    if status:
+        samples = [(label, info.get("sample", ""), info.get("received", 0), info.get("count", 0)) for label, info in status.items() if info.get("sample")]
+    if diagnostics or samples:
         with st.expander("Search diagnostics"):
             for line in diagnostics:
                 st.caption(line)
+            for label, sample, received, kept_count in samples:
+                st.caption(f"{label}: {received} record(s) received from server, {kept_count} kept after retailer/title filtering. Sample record:")
+                st.code(sample, language="json")
 
 
 def run_product_search(query):
