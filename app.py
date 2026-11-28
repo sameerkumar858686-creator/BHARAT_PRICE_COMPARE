@@ -11,6 +11,13 @@ import threading
 import importlib
 import json
 
+try:
+    import altair as alt
+    import pandas as pd
+    ALT_AVAILABLE = True
+except Exception:
+    ALT_AVAILABLE = False
+
 # =====================================================
 # MCP SDK IMPORTS (compatible with newer SDK versions)
 # =====================================================
@@ -78,25 +85,65 @@ ALL_RETAILER_LABELS = ["Amazon India", "Flipkart", "Reliance Digital", "Croma"]
 # =====================================================
 st.markdown("""\
 <style>
-.stApp { background: #080F1C; color: white; }
-[data-testid="stSidebar"] { background: #101B2D; border-right: 1px solid #24334B; }
-.block-container { padding-top: 2rem; padding-bottom: 3rem; max-width: 1450px; }
-h1, h2, h3 { color: white !important; }
-p, label { color: #B9C5D8; }
-.hero { background: linear-gradient(120deg,#142B45,#102039,#123B45); padding: 35px; border-radius: 20px; border: 1px solid #25445A; margin-bottom: 25px; }
-.hero-tag { color: #38D6BD; font-size: 13px; font-weight: 800; letter-spacing: 3px; }
-.hero-title { font-size: 40px; font-weight: 850; margin-top: 12px; line-height: 1.2; color: white; }
-.highlight { color: #39D9C0; }
-.feature-card { background: #111E30; border: 1px solid #243650; border-radius: 15px; padding: 20px; min-height: 140px; margin-bottom: 12px; }
-.feature-title { color: white; font-size: 17px; font-weight: 750; margin-top: 10px; }
-.feature-description { color: #A9B7C9; font-size: 13px; margin-top: 7px; line-height: 1.5; }
-.platform-card { background: #111E30; border: 1px solid #263A55; padding: 15px 10px; border-radius: 12px; text-align: center; color: white; font-weight: 700; margin-bottom: 10px; }
-.platform-status { font-size: 11px; color: #39D9C0; margin-top: 5px; }
-div.stButton > button { background: linear-gradient(90deg,#12BFA8,#23D6BB); color: #07131F; border: none; border-radius: 10px; font-weight: 800; min-height: 42px; }
-div.stButton > button:hover { background: #36E2CA; color: #07131F; }
-div[data-testid="stTextInput"] input { background: #142239; color: white; border: 1px solid #31445F; border-radius: 10px; }
-.deal-card { background: #111E30; border: 1px solid #263A55; padding: 15px; border-radius: 14px; margin-bottom: 10px; }
-.footer { border-top: 1px solid #243650; padding-top: 20px; margin-top: 50px; text-align: center; color: #8798AF; font-size: 12px; }
+@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap');
+/* ---------- Veltrix-style theme: dark navy sidebar, light page, white cards ---------- */
+html, body, .stApp, .stApp p, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp button { font-family: 'Nunito', 'Segoe UI', sans-serif; }
+.stApp { background: #f8f8fb; color: #495057; }
+header[data-testid="stHeader"] { background: #ffffff; box-shadow: 0 0.75rem 1.5rem rgba(18,38,63,.03); }
+header[data-testid="stHeader"] * { color: #495057 !important; }
+.block-container { padding-top: 3.5rem; padding-bottom: 3rem; max-width: 1450px; }
+.stApp h1, .stApp h2, .stApp h3, .stApp h4 { color: #495057 !important; font-weight: 700; }
+.stApp p, .stApp label, .stApp li { color: #495057; }
+.stApp [data-testid="stCaptionContainer"] * { color: #74788d !important; }
+.stApp hr { border-color: #e9ecef; }
+
+/* Sidebar */
+[data-testid="stSidebar"] { background: #2a3042; border-right: none; }
+[data-testid="stSidebar"] p, [data-testid="stSidebar"] label, [data-testid="stSidebar"] span, [data-testid="stSidebar"] li { color: #a6b0cf !important; }
+[data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 { color: #ffffff !important; }
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] * { color: #7f8aa8 !important; }
+[data-testid="stSidebar"] hr { border-color: #3a4259; }
+[data-testid="stSidebar"] [role="radiogroup"] label { padding: 6px 4px; border-radius: 4px; }
+[data-testid="stSidebar"] [role="radiogroup"] label:hover p { color: #ffffff !important; }
+
+/* Hero banner */
+.hero { background: linear-gradient(120deg,#5664d2,#4452b8 60%,#3a9bb5); padding: 35px; border-radius: 6px; border: none; margin-bottom: 25px; box-shadow: 0 0.75rem 1.5rem rgba(86,100,210,.25); }
+.hero-tag { color: #d6dbff !important; font-size: 13px; font-weight: 800; letter-spacing: 3px; }
+.hero-title { font-size: 40px; font-weight: 800; margin-top: 12px; line-height: 1.2; color: #ffffff !important; }
+.hero p { color: #eef0ff !important; }
+.highlight { color: #8ff0e2 !important; }
+
+/* Cards */
+.feature-card { background: #ffffff; border: 1px solid #eff0f2; border-radius: 6px; padding: 20px; min-height: 140px; margin-bottom: 12px; box-shadow: 0 0.75rem 1.5rem rgba(18,38,63,.03); border-top: 3px solid #5664d2; }
+.feature-title { color: #495057; font-size: 17px; font-weight: 700; margin-top: 10px; }
+.feature-description { color: #74788d; font-size: 13px; margin-top: 7px; line-height: 1.5; }
+.platform-card { background: #ffffff; border: 1px solid #eff0f2; padding: 15px 10px; border-radius: 6px; text-align: center; color: #495057; font-weight: 700; margin-bottom: 10px; box-shadow: 0 0.75rem 1.5rem rgba(18,38,63,.03); }
+.platform-status { font-size: 11px; color: #02a499; margin-top: 5px; }
+.deal-card { background: #ffffff; border: 1px solid #eff0f2; padding: 15px; border-radius: 6px; margin-bottom: 10px; }
+.pcard-marker { display: none; }
+[data-testid="stVerticalBlockBorderWrapper"]:has(.pcard-marker) { background: #ffffff; border: 1px solid #eff0f2 !important; border-radius: 6px; box-shadow: 0 0.75rem 1.5rem rgba(18,38,63,.03); }
+
+/* Metric cards (like Veltrix stat cards) */
+[data-testid="stMetric"] { background: #5664d2; border-radius: 6px; padding: 16px 18px; box-shadow: 0 0.75rem 1.5rem rgba(86,100,210,.2); }
+[data-testid="stMetric"] * { color: #ffffff !important; }
+
+/* Buttons */
+div.stButton > button, [data-testid="stFormSubmitButton"] button { background: #5664d2; color: #ffffff; border: none; border-radius: 4px; font-weight: 700; min-height: 42px; }
+div.stButton > button:hover, [data-testid="stFormSubmitButton"] button:hover { background: #4a58c4; color: #ffffff; }
+div.stButton > button *, [data-testid="stFormSubmitButton"] button * { color: #ffffff !important; }
+.stApp a[data-testid^="stBaseLinkButton"] { background: #02a499; border: none; border-radius: 4px; font-weight: 700; }
+.stApp a[data-testid^="stBaseLinkButton"]:hover { background: #029086; }
+.stApp a[data-testid^="stBaseLinkButton"] * { color: #ffffff !important; }
+
+/* Inputs, forms, expanders, alerts */
+div[data-testid="stTextInput"] input { background: #ffffff; color: #495057; border: 1px solid #ced4da; border-radius: 4px; }
+div[data-testid="stTextInput"] input::placeholder { color: #adb5bd; }
+[data-testid="stForm"] { background: #ffffff; border: 1px solid #eff0f2; border-radius: 6px; box-shadow: 0 0.75rem 1.5rem rgba(18,38,63,.03); }
+[data-testid="stExpander"] details { background: #ffffff; border: 1px solid #eff0f2; border-radius: 6px; }
+[data-testid="stAlert"] * { color: #343a40 !important; }
+
+/* Footer */
+.footer { border-top: 1px solid #e9ecef; padding-top: 20px; margin-top: 50px; text-align: center; color: #74788d; font-size: 12px; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -706,6 +753,99 @@ def search_all_four_retailers(query):
     return combined, status
 
 # =====================================================
+# PRICE GRAPHS (higher / lower / middle priced listings)
+# =====================================================
+_C_LOW, _C_MID, _C_HIGH, _C_INDIGO = "#02a499", "#f8b425", "#ec4561", "#5664d2"
+
+def _style_chart(chart):
+    return (chart.configure(background="#ffffff")
+            .configure_view(strokeWidth=0)
+            .configure_axis(labelColor="#495057", titleColor="#495057", gridColor="#eff0f2", domainColor="#ced4da")
+            .configure_legend(labelColor="#495057", titleColor="#495057"))
+
+def show_price_charts(products):
+    """Graphs of the listings by price: lowest / middle / highest priced, per retailer and per listing."""
+    if not ALT_AVAILABLE:
+        return
+    rows = sorted([p for p in products if p.get("price") is not None], key=lambda p: p["price"])
+    n = len(rows)
+    if n < 2:
+        return
+    st.markdown("### 📈 Price Analysis")
+    st.caption("Green = lower priced, yellow = middle priced, red = higher priced (among the listings found).")
+
+    def band(i):
+        if n < 3:
+            return "Low" if i == 0 else "High"
+        return "Low" if i < n / 3 else ("Medium" if i < 2 * n / 3 else "High")
+
+    records = []
+    for i, p in enumerate(rows):
+        records.append({
+            "Rank": i + 1, "Retailer": str(p.get("source") or "Unknown"), "Product": str(p.get("title", ""))[:70],
+            "Price": float(p["price"]), "Position": band(i),
+        })
+    df = pd.DataFrame(records)
+
+    # Per-retailer summary
+    summary = df.groupby("Retailer").agg(Lowest=("Price", "min"), Average=("Price", "mean"), Highest=("Price", "max"), Listings=("Price", "count")).reset_index()
+    summary = summary.sort_values("Lowest").reset_index(drop=True)
+    m = len(summary)
+    summary["Tier"] = ["Lowest" if i == 0 else ("Highest" if i == m - 1 else "Middle") for i in range(m)]
+    if m == 1:
+        summary["Tier"] = ["Lowest"]
+    retailer_order = list(summary["Retailer"])
+
+    col_a, col_b = st.columns(2)
+    with col_a:
+        with st.container(border=True):
+            st.markdown("<span class='pcard-marker'></span>", unsafe_allow_html=True)
+            st.markdown("**Retailer-wise Lowest Price**")
+            base = alt.Chart(summary).encode(y=alt.Y("Retailer:N", sort=retailer_order, title=None))
+            bars = base.mark_bar(cornerRadiusEnd=4, size=26).encode(
+                x=alt.X("Lowest:Q", title="Lowest price (₹)"),
+                color=alt.Color("Tier:N", scale=alt.Scale(domain=["Lowest", "Middle", "Highest"], range=[_C_LOW, _C_MID, _C_HIGH]), legend=alt.Legend(title="Price position", orient="bottom")),
+                tooltip=[alt.Tooltip("Retailer:N"), alt.Tooltip("Lowest:Q", format=",.0f", title="Lowest ₹"), alt.Tooltip("Listings:Q"), alt.Tooltip("Tier:N", title="Position")],
+            )
+            labels = base.mark_text(align="left", dx=4, color="#495057", fontSize=11).encode(x="Lowest:Q", text=alt.Text("Lowest:Q", format=",.0f"))
+            st.altair_chart(_style_chart((bars + labels).properties(height=max(150, 52 * m))), use_container_width=True, theme=None)
+    with col_b:
+        with st.container(border=True):
+            st.markdown("<span class='pcard-marker'></span>", unsafe_allow_html=True)
+            st.markdown("**Price Spread by Retailer (lowest – average – highest)**")
+            base2 = alt.Chart(summary).encode(y=alt.Y("Retailer:N", sort=retailer_order, title=None))
+            rule = base2.mark_rule(color=_C_INDIGO, strokeWidth=5, strokeCap="round").encode(x=alt.X("Lowest:Q", title="Price (₹)"), x2="Highest:Q")
+            low_pt = base2.mark_circle(color=_C_LOW, size=120, opacity=1).encode(x="Lowest:Q", tooltip=[alt.Tooltip("Retailer:N"), alt.Tooltip("Lowest:Q", format=",.0f", title="Lowest ₹")])
+            avg_pt = base2.mark_circle(color=_C_MID, size=120, opacity=1).encode(x="Average:Q", tooltip=[alt.Tooltip("Retailer:N"), alt.Tooltip("Average:Q", format=",.0f", title="Average ₹")])
+            high_pt = base2.mark_circle(color=_C_HIGH, size=120, opacity=1).encode(x="Highest:Q", tooltip=[alt.Tooltip("Retailer:N"), alt.Tooltip("Highest:Q", format=",.0f", title="Highest ₹")])
+            st.altair_chart(_style_chart((rule + low_pt + avg_pt + high_pt).properties(height=max(150, 52 * m))), use_container_width=True, theme=None)
+            st.caption("🟢 lowest  •  🟡 average  •  🔴 highest")
+
+    # All listings, sorted low -> high
+    shown = df if n <= 30 else pd.concat([df.head(15), df.tail(15)])
+    shown = shown.copy()
+    shown["Listing"] = shown.apply(lambda r: f"{int(r['Rank'])}. {r['Retailer']}", axis=1)
+    listing_order = list(shown["Listing"])
+    with st.container(border=True):
+        st.markdown("<span class='pcard-marker'></span>", unsafe_allow_html=True)
+        st.markdown("**All Listings by Price (low → high)**")
+        chart = alt.Chart(shown).mark_bar(cornerRadiusEnd=3).encode(
+            y=alt.Y("Listing:N", sort=listing_order, title=None),
+            x=alt.X("Price:Q", title="Price (₹)"),
+            color=alt.Color("Position:N", scale=alt.Scale(domain=["Low", "Medium", "High"], range=[_C_LOW, _C_MID, _C_HIGH]), legend=alt.Legend(title="Price position", orient="bottom")),
+            tooltip=[alt.Tooltip("Product:N"), alt.Tooltip("Retailer:N"), alt.Tooltip("Price:Q", format=",.0f", title="Price ₹"), alt.Tooltip("Position:N")],
+        ).properties(height=max(160, 24 * len(shown)))
+        st.altair_chart(_style_chart(chart), use_container_width=True, theme=None)
+        if n > 30:
+            st.caption(f"Showing the 15 lowest and 15 highest of {n} priced listings.")
+
+    with st.expander("📋 All price records"):
+        table = df.copy()
+        table["Price"] = table["Price"].map(lambda v: f"₹{v:,.0f}")
+        table = table.rename(columns={"Rank": "#", "Position": "Price Position"})
+        st.dataframe(table, use_container_width=True, hide_index=True)
+
+# =====================================================
 # RESULT CARD DISPLAY
 # =====================================================
 def show_live_results(products, query):
@@ -724,10 +864,12 @@ def show_live_results(products, query):
         col2.metric("Highest Found Price", f"₹{highest['price']:,.0f}")
         col3.metric("Potential Difference", f"₹{(highest['price']-lowest['price']):,.0f}" if len(priced)>1 else "₹0")
         st.success(f"Lowest listed price: ₹{lowest['price']:,.0f} at {lowest.get('source','Unknown seller')}")
+    show_price_charts(products)
     st.markdown("### 📊 Price Comparison")
     for product in products:
         is_lowest = bool(priced and product.get("price") is not None and product["price"] == priced[0]["price"])
         with st.container(border=True):
+            st.markdown("<span class='pcard-marker'></span>", unsafe_allow_html=True)
             col_img, col_info = st.columns([1, 3])
             with col_img:
                 image_url = product.get("thumbnail") or ""
@@ -780,6 +922,7 @@ def show_croma_results(products, query):
         st.success(f"Lowest Croma price found: ₹{lowest['price']:,.0f}")
     for product in products:
         with st.container(border=True):
+            st.markdown("<span class='pcard-marker'></span>", unsafe_allow_html=True)
             col_img, col_info = st.columns([1, 3])
             with col_img:
                 image_url = product.get("thumbnail") or ""
