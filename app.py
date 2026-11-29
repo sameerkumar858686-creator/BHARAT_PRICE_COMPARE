@@ -52,7 +52,7 @@ except Exception as _exc:
 # =====================================================
 # BHARAT PRICE COMPARE - PriceInIndia MCP retailer integration
 # =====================================================
-st.set_page_config(page_title="Bharat Price Compare", page_icon="🛒", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="Bharat Price Compare", page_icon="🛒", layout="wide", initial_sidebar_state="collapsed")
 load_dotenv()
 
 # API configuration: Streamlit Secrets first, then .env/environment.
@@ -87,68 +87,109 @@ ALL_RETAILER_LABELS = ["Amazon India", "Flipkart", "Reliance Digital", "Croma"]
 st.markdown("""\
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap');
-/* ---------- Veltrix-style theme: dark navy sidebar, light page, white cards ---------- */
-html, body, .stApp, .stApp p, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp button { font-family: 'Nunito', 'Segoe UI', sans-serif; }
-.stApp { background: #f8f8fb; color: #495057; }
-header[data-testid="stHeader"] { background: #ffffff; box-shadow: 0 0.75rem 1.5rem rgba(18,38,63,.03); }
-header[data-testid="stHeader"] * { color: #495057 !important; }
-.block-container { padding-top: 3.5rem; padding-bottom: 3rem; max-width: 1450px; }
-.stApp h1, .stApp h2, .stApp h3, .stApp h4 { color: #495057 !important; font-weight: 700; }
-.stApp p, .stApp label, .stApp li { color: #495057; }
-.stApp [data-testid="stCaptionContainer"] * { color: #74788d !important; }
-.stApp hr { border-color: #e9ecef; }
+:root { --navy:#0b1f4d; --saffron:#ff7a1a; --green:#138808; --ink:#1c2540; --mut:#6b7390; --line:#e8eaf2; }
+html, body, .stApp, .stApp p, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp button { font-family:'Nunito','Segoe UI',sans-serif; }
+.stApp { background:#f5f6fa; color:var(--ink); }
+header[data-testid="stHeader"] { background:transparent; }
+header[data-testid="stHeader"] * { color:var(--ink) !important; }
+[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="collapsedControl"] { display:none !important; }
+.block-container { padding-top:1.2rem; padding-bottom:3rem; max-width:1400px; }
+.stApp h1, .stApp h2, .stApp h3, .stApp h4 { color:var(--navy) !important; font-weight:800; }
+.stApp p, .stApp label, .stApp li { color:var(--ink); }
+.stApp [data-testid="stCaptionContainer"] * { color:var(--mut) !important; }
+.stApp hr { border-color:var(--line); }
 
-/* Sidebar */
-[data-testid="stSidebar"] { background: #2a3042; border-right: none; }
-[data-testid="stSidebar"] p, [data-testid="stSidebar"] label, [data-testid="stSidebar"] span, [data-testid="stSidebar"] li { color: #a6b0cf !important; }
-[data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 { color: #ffffff !important; }
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"] * { color: #7f8aa8 !important; }
-[data-testid="stSidebar"] hr { border-color: #3a4259; }
-[data-testid="stSidebar"] [role="radiogroup"] label { padding: 6px 4px; border-radius: 4px; }
-[data-testid="stSidebar"] [role="radiogroup"] label:hover p { color: #ffffff !important; }
+/* Top bar + tricolor line */
+.topbar { display:flex; align-items:center; justify-content:space-between; background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 20px; margin-bottom:6px; box-shadow:0 2px 10px rgba(11,31,77,.04); }
+.brand-name { font-size:24px; font-weight:800; color:var(--navy); }
+.brand-name b { color:var(--saffron); }
+.top-tag { color:var(--mut); font-size:13px; font-weight:600; }
+.tricolor { height:5px; border-radius:5px; background:linear-gradient(90deg,#ff7a1a 0 33%,#ffffff 33% 66%,#138808 66% 100%); border:1px solid var(--line); margin-bottom:14px; }
 
-/* Hero banner */
-.hero { background: linear-gradient(120deg,#5664d2,#4452b8 60%,#3a9bb5); padding: 35px; border-radius: 6px; border: none; margin-bottom: 25px; box-shadow: 0 0.75rem 1.5rem rgba(86,100,210,.25); }
-.hero-tag { color: #d6dbff !important; font-size: 13px; font-weight: 800; letter-spacing: 3px; }
-.hero-title { font-size: 40px; font-weight: 800; margin-top: 12px; line-height: 1.2; color: #ffffff !important; }
-.hero p { color: #eef0ff !important; }
-.highlight { color: #8ff0e2 !important; }
+/* Pill-style radios (navigation, sort, store filter) */
+[data-testid="stRadio"] [role="radiogroup"] { gap:8px; flex-wrap:wrap; }
+[data-testid="stRadio"] label { background:#fff; border:1px solid var(--line); border-radius:999px; padding:6px 16px; cursor:pointer; }
+[data-testid="stRadio"] label > div:first-child { display:none; }
+[data-testid="stRadio"] label:has(input:checked) { background:var(--navy); border-color:var(--navy); }
+[data-testid="stRadio"] label:has(input:checked) * { color:#fff !important; }
 
-/* Cards */
-.feature-card { background: #ffffff; border: 1px solid #eff0f2; border-radius: 6px; padding: 20px; min-height: 140px; margin-bottom: 12px; box-shadow: 0 0.75rem 1.5rem rgba(18,38,63,.03); border-top: 3px solid #5664d2; }
-.feature-title { color: #495057; font-size: 17px; font-weight: 700; margin-top: 10px; }
-.feature-description { color: #74788d; font-size: 13px; margin-top: 7px; line-height: 1.5; }
-.platform-card { background: #ffffff; border: 1px solid #eff0f2; padding: 15px 10px; border-radius: 6px; text-align: center; color: #495057; font-weight: 700; margin-bottom: 10px; box-shadow: 0 0.75rem 1.5rem rgba(18,38,63,.03); }
-.platform-status { font-size: 11px; color: #02a499; margin-top: 5px; }
-.deal-card { background: #ffffff; border: 1px solid #eff0f2; padding: 15px; border-radius: 6px; margin-bottom: 10px; }
-.pcard-marker { display: none; }
-[data-testid="stVerticalBlockBorderWrapper"]:has(.pcard-marker) { background: #ffffff; border: 1px solid #eff0f2 !important; border-radius: 6px; box-shadow: 0 0.75rem 1.5rem rgba(18,38,63,.03); }
+/* Hero */
+.hero2 { text-align:center; background:linear-gradient(135deg,#fff3e6,#ffffff 55%,#e9f7e7); border:1px solid var(--line); border-radius:18px; padding:38px 20px 30px; margin:8px 0 16px; }
+.hero2-tag { color:var(--saffron); font-size:13px; font-weight:800; letter-spacing:3px; }
+.hero2-title { font-size:42px; font-weight:800; line-height:1.2; margin-top:10px; color:var(--navy) !important; }
+.hero2-title span { color:var(--saffron); }
+.hero2 p { color:var(--mut) !important; font-size:16px; margin:10px 0 0; }
+.store-strip { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:10px 0 4px; }
+.store-strip span { color:var(--mut); font-weight:700; font-size:13px; }
+.store-strip b { background:#fff; border:1px solid var(--line); border-radius:999px; padding:5px 14px; font-size:13px; color:var(--navy); }
+.chiplabel { font-weight:800; color:var(--navy); margin:12px 0 4px; }
+.how { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin:8px 0 6px; }
+.how div { background:#fff; border:1px solid var(--line); border-radius:14px; padding:18px; color:var(--mut); font-size:14px; }
+.how b { display:block; color:var(--navy); font-size:16px; margin-bottom:4px; }
 
-/* Metric cards (like Veltrix stat cards) */
-[data-testid="stMetric"] { background: #5664d2; border-radius: 6px; padding: 16px 18px; box-shadow: 0 0.75rem 1.5rem rgba(86,100,210,.2); }
-[data-testid="stMetric"] * { color: #ffffff !important; }
+/* Inputs, forms */
+div[data-testid="stTextInput"] input { height:52px; background:#fff; color:var(--ink); border:2px solid var(--navy); border-radius:12px; font-size:16px; }
+div[data-testid="stTextInput"] input::placeholder { color:#a3a9bf; }
+[data-testid="stForm"] { background:#fff; border:1px solid var(--line); border-radius:14px; }
+[data-testid="stExpander"] details { background:#fff; border:1px solid var(--line); border-radius:10px; }
+[data-testid="stAlert"] * { color:#343a40 !important; }
 
-/* Buttons */
-div.stButton > button, [data-testid="stFormSubmitButton"] button { background: #5664d2; color: #ffffff; border: none; border-radius: 4px; font-weight: 700; min-height: 42px; }
-div.stButton > button:hover, [data-testid="stFormSubmitButton"] button:hover { background: #4a58c4; color: #ffffff; }
-div.stButton > button *, [data-testid="stFormSubmitButton"] button * { color: #ffffff !important; }
-.stApp a[data-testid^="stBaseLinkButton"] { background: #02a499; border: none; border-radius: 4px; font-weight: 700; }
-.stApp a[data-testid^="stBaseLinkButton"]:hover { background: #029086; }
-.stApp a[data-testid^="stBaseLinkButton"] * { color: #ffffff !important; }
+/* Buttons: secondary = outline, primary = saffron */
+div.stButton > button, [data-testid="stFormSubmitButton"] button { background:#fff; border:1.5px solid var(--navy); border-radius:10px; font-weight:800; min-height:46px; }
+div.stButton > button *, [data-testid="stFormSubmitButton"] button * { color:var(--navy) !important; }
+div.stButton > button:hover, [data-testid="stFormSubmitButton"] button:hover { background:#eef1fb; }
+button[kind="primary"], button[kind="primaryFormSubmit"], button[data-testid="stBaseButton-primary"], button[data-testid="stBaseButton-primaryFormSubmit"] { background:var(--saffron) !important; border-color:var(--saffron) !important; }
+button[kind="primary"] *, button[kind="primaryFormSubmit"] *, button[data-testid="stBaseButton-primary"] *, button[data-testid="stBaseButton-primaryFormSubmit"] * { color:#fff !important; }
+.stApp a[data-testid^="stBaseLinkButton"] { background:var(--saffron); border:none; border-radius:10px; font-weight:800; }
+.stApp a[data-testid^="stBaseLinkButton"]:hover { background:#e56a10; }
+.stApp a[data-testid^="stBaseLinkButton"] * { color:#fff !important; }
+a.pc-view { display:block; text-align:center; border:1.5px solid var(--navy); color:var(--navy) !important; border-radius:10px; padding:9px; font-weight:800; text-decoration:none; font-size:14px; margin-top:4px; }
+a.pc-view:hover { background:#eef1fb; }
 
-/* Inputs, forms, expanders, alerts */
-div[data-testid="stTextInput"] input { background: #ffffff; color: #495057; border: 1px solid #ced4da; border-radius: 4px; }
-div[data-testid="stTextInput"] input::placeholder { color: #adb5bd; }
-[data-testid="stForm"] { background: #ffffff; border: 1px solid #eff0f2; border-radius: 6px; box-shadow: 0 0.75rem 1.5rem rgba(18,38,63,.03); }
-[data-testid="stExpander"] details { background: #ffffff; border: 1px solid #eff0f2; border-radius: 6px; }
-[data-testid="stAlert"] * { color: #343a40 !important; }
+/* Stat tiles, store chips */
+.tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:10px 0; }
+.tile { background:#fff; border:1px solid var(--line); border-top:4px solid var(--saffron); border-radius:12px; padding:14px 16px; }
+.tile.g { border-top-color:var(--green); }
+.tile small { display:block; color:var(--mut); font-weight:700; font-size:12px; }
+.tile b { display:block; color:var(--navy); font-size:26px; font-weight:800; line-height:1.3; }
+.tile em { color:var(--mut); font-size:12px; font-style:normal; }
+.bs-row { display:flex; gap:10px; flex-wrap:wrap; margin:6px 0 10px; }
+.bs { background:#fff; border:1px solid var(--line); border-radius:999px; padding:8px 16px; font-weight:700; color:var(--ink); font-size:14px; }
+.bs.best { background:#ffd84d; border-color:#f2b705; color:#3d2f00; }
+.st-row { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:6px 0 8px; }
+.st-chip { background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px 14px; display:flex; flex-direction:column; gap:2px; font-size:13px; color:var(--mut); }
+.st-chip b { color:var(--navy); font-size:15px; }
+.st-chip.ok { background:#ffd84d; border-color:#f2b705; color:#3d2f00; }
+.st-chip.err { background:#fde8e8; border-color:#f5b5b5; }
 
-/* Yellow highlight boxes (replace green success boxes) */
-.ybox { background: #ffd84d; border: 1px solid #f2b705; border-left: 5px solid #f8b425; border-radius: 6px; padding: 12px 16px; margin: 6px 0 10px 0; color: #3d2f00 !important; font-weight: 700; font-size: 14px; line-height: 1.4; }
-.ybox * { color: #3d2f00 !important; }
+/* Product cards (grid) */
+.pcard-marker { display:none; }
+[data-testid="stVerticalBlockBorderWrapper"]:has(.pcard-marker) { background:#fff; border:1px solid var(--line) !important; border-radius:14px; box-shadow:0 2px 12px rgba(11,31,77,.06); }
+.pc-img { position:relative; height:190px; display:flex; align-items:center; justify-content:center; padding:10px; }
+.pc-img img { max-height:170px; max-width:100%; object-fit:contain; }
+.pc-noimg { font-size:46px; }
+.pc-ribbon { position:absolute; top:6px; left:6px; background:var(--green); color:#fff; font-size:12px; font-weight:800; padding:4px 10px; border-radius:6px; }
+.pc-store { display:inline-block; background:#eef1fb; color:var(--navy); font-weight:800; font-size:12px; padding:3px 10px; border-radius:999px; }
+.pc-band { display:inline-block; font-weight:800; font-size:11px; padding:3px 9px; border-radius:999px; margin-left:6px; }
+.pc-band.g { background:#e1f5df; color:#0d6b05; } .pc-band.f { background:#fff1c9; color:#8a6100; } .pc-band.p { background:#fde8e8; color:#b42339; }
+.pc-title { font-size:14px; font-weight:700; line-height:1.35; height:38px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; margin:8px 0 4px; color:var(--ink); }
+.pc-price { font-size:26px; font-weight:800; color:var(--navy); line-height:1.2; }
+.pc-mrp { text-decoration:line-through; color:#8a91a8; font-size:13px; margin-right:6px; }
+.pc-off { color:var(--green); font-weight:800; font-size:13px; }
+.pc-diff { color:#b42339; font-size:12px; font-weight:700; }
+.pc-meta { color:var(--mut); font-size:12px; margin:2px 0 6px; }
 
-/* Footer */
-.footer { border-top: 1px solid #e9ecef; padding-top: 20px; margin-top: 50px; text-align: center; color: #74788d; font-size: 12px; }
+/* Cards / yellow boxes / footer */
+.feature-card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:20px; min-height:140px; margin-bottom:12px; border-top:4px solid var(--saffron); }
+.feature-title { color:var(--navy); font-size:17px; font-weight:800; margin-top:10px; }
+.feature-description { color:var(--mut); font-size:13px; margin-top:7px; line-height:1.5; }
+.platform-card { background:#fff; border:1px solid var(--line); padding:15px 10px; border-radius:12px; text-align:center; color:var(--navy); font-weight:800; margin-bottom:10px; }
+.platform-status { font-size:11px; color:var(--green); margin-top:5px; font-weight:600; }
+.deal-card { background:#fff; border:1px solid var(--line); padding:15px; border-radius:12px; margin-bottom:10px; }
+.ybox { background:#ffd84d; border:1px solid #f2b705; border-left:5px solid #f8b425; border-radius:8px; padding:12px 16px; margin:6px 0 10px 0; color:#3d2f00 !important; font-weight:700; font-size:14px; line-height:1.4; }
+.ybox * { color:#3d2f00 !important; }
+.footer { border-top:1px solid var(--line); padding-top:20px; margin-top:50px; text-align:center; color:var(--mut); font-size:12px; }
+@media (max-width:900px) { .tiles, .st-row { grid-template-columns:repeat(2,1fr); } .how { grid-template-columns:1fr; } .hero2-title { font-size:30px; } }
 </style>
 """, unsafe_allow_html=True)
 
@@ -855,68 +896,163 @@ def show_price_charts(products):
         st.dataframe(table, use_container_width=True, hide_index=True)
 
 # =====================================================
-# RESULT CARD DISPLAY
+# RESULT CARD DISPLAY (BuyHatke-style product grid, Bharat Price Compare look)
 # =====================================================
-def show_live_results(products, query):
+POPULAR_SEARCHES = ["iPhone 16", "Samsung Galaxy S25", "LG TV", "HP laptop", "Sony headphones"]
+
+def inr(value):
+    """Indian digit grouping: 1,23,456."""
+    try:
+        s = str(int(round(float(value))))
+    except (ValueError, TypeError):
+        return "₹0"
+    if len(s) <= 3:
+        return "₹" + s
+    head, tail, parts = s[:-3], s[-3:], []
+    while len(head) > 2:
+        parts.insert(0, head[-2:])
+        head = head[:-2]
+    if head:
+        parts.insert(0, head)
+    return "₹" + ",".join(parts + [tail])
+
+def _safe_url(url):
+    url = str(url or "").strip()
+    return url if url.startswith(("https://", "http://")) else ""
+
+def _price_band_map(products):
+    """Great / Fair / Pricey position of each listing relative to the other results."""
+    priced = sorted([p for p in products if p.get("price") is not None], key=lambda p: p["price"])
+    n, bands = len(priced), {}
+    for i, p in enumerate(priced):
+        if n < 3:
+            bands[id(p)] = "Great price" if i == 0 else "Pricey"
+        else:
+            bands[id(p)] = "Great price" if i < n / 3 else ("Fair price" if i < 2 * n / 3 else "Pricey")
+    return priced, bands
+
+_BAND_CLASS = {"Great price": "g", "Fair price": "f", "Pricey": "p"}
+
+def render_product_card(product, query, lowest_price, bands):
+    price = product.get("price")
+    is_best = price is not None and lowest_price is not None and price == lowest_price
+    img = _clean_image(product.get("thumbnail"))
+    img_html = (f'<img src="{html.escape(img, quote=True)}" referrerpolicy="no-referrer" loading="lazy" alt="">'
+                if img else '<span class="pc-noimg">🛍️</span>')
+    ribbon = '<div class="pc-ribbon">🏆 BEST PRICE</div>' if is_best else ""
+    band = bands.get(id(product))
+    band_html = f'<span class="pc-band {_BAND_CLASS[band]}">{band}</span>' if band else ""
+    store = html.escape(str(product.get("source") or "Seller"))
+    title = html.escape(str(product.get("title") or "Product"))
+    if price is not None:
+        price_html = f'<div class="pc-price">{inr(price)}</div>'
+    elif product.get("price_text"):
+        price_html = f'<div class="pc-price" style="font-size:18px">{html.escape(str(product["price_text"]))}</div>'
+    else:
+        price_html = '<div class="pc-meta">Price not available</div>'
+    off_html = ""
+    mrp = product.get("mrp")
+    if mrp is not None and price is not None and mrp > price:
+        off_html += f'<span class="pc-mrp">{inr(mrp)}</span>'
+    if product.get("discount"):
+        d = str(product["discount"])
+        off_html += f'<span class="pc-off">{html.escape(d if "off" in d.lower() else d + (" off" if d.endswith("%") else ""))}</span>'
+    if off_html:
+        off_html = f'<div>{off_html}</div>'
+    diff_html = ""
+    if price is not None and lowest_price is not None and not is_best:
+        diff_html = f'<div class="pc-diff">+{inr(price - lowest_price)} more than best price</div>'
+    meta = []
+    if product.get("brand"):
+        meta.append(html.escape(str(product["brand"])))
+    if product.get("rating"):
+        meta.append("⭐ " + html.escape(str(product["rating"])))
+    if product.get("reviews"):
+        meta.append("📝 " + html.escape(str(product["reviews"])))
+    if product.get("delivery"):
+        meta.append(html.escape(str(product["delivery"])))
+    meta_html = f'<div class="pc-meta">{" • ".join(meta)}</div>' if meta else ""
+    card_html = (f"<span class='pcard-marker'></span><div class='pc-img'>{ribbon}{img_html}</div>"
+                 f"<div><span class='pc-store'>{store}</span>{band_html}</div>"
+                 f"<div class='pc-title' title='{title}'>{title}</div>{price_html}{off_html}{diff_html}{meta_html}")
+    with st.container(border=True):
+        st.markdown(card_html, unsafe_allow_html=True)
+        result_url = product.get("link") or product.get("product_link") or product.get("product_url") or ""
+        buy_url = _safe_url(product.get("affiliate_link") or result_url)
+        if buy_url:
+            st.link_button("🛒 BUY NOW", buy_url, use_container_width=True)
+            st.caption("Affiliate link • Commission may be earned" if product.get("is_affiliate") else "Retailer product link")
+        view_url = _safe_url(result_url) or ("https://www.google.com/search?tbm=shop&q=" + quote_plus(product.get("title", query)))
+        st.markdown(f'<a class="pc-view" href="{html.escape(view_url, quote=True)}" target="_blank" rel="noopener noreferrer">🔎 VIEW DEALS</a>', unsafe_allow_html=True)
+        highlights = product.get("highlights", [])
+        if highlights:
+            with st.expander("Product Highlights"):
+                if isinstance(highlights, list):
+                    for item in highlights:
+                        st.write("•", item)
+                else:
+                    st.write(highlights)
+
+def render_product_grid(products, query, per_row=4):
+    priced, bands = _price_band_map(products)
+    lowest_price = priced[0]["price"] if priced else None
+    for start in range(0, len(products), per_row):
+        cols = st.columns(per_row)
+        for col, product in zip(cols, products[start:start + per_row]):
+            with col:
+                render_product_card(product, query, lowest_price, bands)
+
+def show_live_results(products, query, controls=False):
     st.markdown("---")
     st.subheader("🛍️ Product Listings")
     st.caption(f"Search results for: {query}")
     if not products:
         st.warning("No shopping results found for this search.")
         return
-    priced = [p for p in products if p.get("price") is not None]
+    view = list(products)
+    if controls:
+        sources = sorted({str(p.get("source") or "Unknown") for p in products})
+        k = abs(hash(query)) % 10**8
+        c1, c2 = st.columns([3, 3])
+        with c1:
+            sort_choice = st.radio("Sort by", ["Price: Low to High", "Price: High to Low", "Best match"], key=f"sort_{k}", horizontal=True)
+        with c2:
+            store_choice = st.radio("Store", ["All stores"] + sources, key=f"store_{k}", horizontal=True)
+        if store_choice != "All stores":
+            view = [p for p in view if str(p.get("source") or "Unknown") == store_choice]
+        if sort_choice == "Price: High to Low":
+            view.sort(key=lambda p: p.get("price") if p.get("price") is not None else float("-inf"), reverse=True)
+        elif sort_choice == "Best match":
+            view.sort(key=lambda p: p.get("match_score", 0), reverse=True)
+        else:
+            _sort_by_price(view)
+        if not view:
+            st.info("No listings for this store.")
+            return
+    priced = sorted([p for p in view if p.get("price") is not None], key=lambda p: p["price"])
     if priced:
-        priced = sorted(priced, key=lambda p: p["price"])
         lowest, highest = priced[0], priced[-1]
-        col1, col2, col3 = st.columns(3)
-        col1.metric("🏆 Lowest Found Price", f"₹{lowest['price']:,.0f}", lowest.get("source", ""))
-        col2.metric("Highest Found Price", f"₹{highest['price']:,.0f}")
-        col3.metric("Potential Difference", f"₹{(highest['price']-lowest['price']):,.0f}" if len(priced)>1 else "₹0")
+        diff = highest["price"] - lowest["price"] if len(priced) > 1 else 0
+        stores = {str(p.get("source") or "Unknown") for p in view}
+        st.markdown(
+            '<div class="tiles">'
+            f'<div class="tile g"><small>🏆 Lowest Found Price</small><b>{inr(lowest["price"])}</b><em>{html.escape(str(lowest.get("source", "")))}</em></div>'
+            f'<div class="tile"><small>Highest Found Price</small><b>{inr(highest["price"])}</b><em>{html.escape(str(highest.get("source", "")))}</em></div>'
+            f'<div class="tile"><small>Potential Difference</small><b>{inr(diff)}</b><em>you can save</em></div>'
+            f'<div class="tile"><small>Listings</small><b>{len(view)}</b><em>{len(stores)} store(s)</em></div>'
+            '</div>', unsafe_allow_html=True)
+        # Best price at each store
+        best_by_store = {}
+        for p in priced:
+            best_by_store.setdefault(str(p.get("source") or "Unknown"), p["price"])
+        chips = "".join(
+            f'<div class="bs{" best" if price == lowest["price"] else ""}">{html.escape(name)} • {inr(price)}</div>'
+            for name, price in sorted(best_by_store.items(), key=lambda kv: kv[1]))
+        st.markdown(f'<div class="chiplabel">Best price at each store</div><div class="bs-row">{chips}</div>', unsafe_allow_html=True)
         success_box(f"Lowest listed price: ₹{lowest['price']:,.0f} at {lowest.get('source','Unknown seller')}")
-    show_price_charts(products)
+    show_price_charts(view)
     st.markdown("### 📊 Price Comparison")
-    for product in products:
-        is_lowest = bool(priced and product.get("price") is not None and product["price"] == priced[0]["price"])
-        with st.container(border=True):
-            st.markdown("<span class='pcard-marker'></span>", unsafe_allow_html=True)
-            col_img, col_info = st.columns([1, 3])
-            with col_img:
-                image_url = product.get("thumbnail") or ""
-                if isinstance(image_url, str) and image_url.startswith(("https://", "http://")):
-                    st.image(image_url, use_container_width=True)
-                else:
-                    st.write("🛍️")
-            with col_info:
-                if is_lowest:
-                    st.markdown("### 🏆 BEST PRICE")
-                st.markdown(f"**{product.get('title','Product')}**")
-                st.write(f"**Seller:** {product.get('source','Unknown Seller')}")
-                if product.get("price") is not None:
-                    st.markdown(f"## ₹{product['price']:,.0f}")
-                    if priced and len(priced) > 1 and not is_lowest:
-                        st.caption(f"₹{product['price'] - priced[0]['price']:,.0f} more than the best price")
-                elif product.get("price_text"):
-                    st.write(f"**Price:** {product['price_text']}")
-                else:
-                    st.warning("Price not available")
-                if product.get("mrp") is not None and product.get("price") is not None and product["mrp"] > product["price"]:
-                    st.write(f"MRP: ₹{product['mrp']:,.0f}")
-                if product.get("discount"):
-                    success_box(f"Discount: {product['discount']}")
-                if product.get("rating"):
-                    st.write(f"⭐ Rating: {product['rating']}")
-                if product.get("reviews"):
-                    st.write(f"📝 Reviews: {product['reviews']}")
-                if product.get("delivery"):
-                    st.caption(product["delivery"])
-                result_url = product.get("link") or product.get("product_link") or product.get("product_url") or ""
-                buy_url = product.get("affiliate_link") or result_url
-                if buy_url.startswith(("https://", "http://")):
-                    st.link_button("🛒 BUY NOW", buy_url, use_container_width=True)
-                    st.caption("Affiliate link • Commission may be earned" if product.get("is_affiliate") else "Retailer product link")
-                view_url = result_url or ("https://www.google.com/search?tbm=shop&q=" + quote_plus(product.get("title", query)))
-                if view_url.startswith(("https://", "http://")):
-                    st.link_button("🔎 VIEW DEALS", view_url, use_container_width=True)
+    render_product_grid(view, query)
 
 def show_croma_results(products, query):
     st.markdown("---")
@@ -929,43 +1065,7 @@ def show_croma_results(products, query):
     if priced:
         lowest = min(priced, key=lambda p: p["price"])
         success_box(f"Lowest Croma price found: ₹{lowest['price']:,.0f}")
-    for product in products:
-        with st.container(border=True):
-            st.markdown("<span class='pcard-marker'></span>", unsafe_allow_html=True)
-            col_img, col_info = st.columns([1, 3])
-            with col_img:
-                image_url = product.get("thumbnail") or ""
-                if isinstance(image_url, str) and image_url.startswith(("https://", "http://")):
-                    st.image(image_url, use_container_width=True)
-                else:
-                    st.write("🛍️")
-            with col_info:
-                st.markdown(f"**{product.get('title','Croma Product')}**")
-                if product.get("brand"):
-                    st.write(f"Brand: {product['brand']}")
-                if product.get("price") is not None:
-                    st.markdown(f"## ₹{product['price']:,.0f}")
-                if product.get("mrp") is not None:
-                    st.write(f"MRP: ₹{product['mrp']:,.0f}")
-                if product.get("discount"):
-                    success_box(f"Discount: {product['discount']}")
-                if product.get("rating"):
-                    st.write(f"⭐ Rating: {product['rating']}")
-                if product.get("reviews"):
-                    st.write(f"📝 Reviews: {product['reviews']}")
-                if product.get("product_id"):
-                    st.caption(f"Product ID: {product['product_id']}")
-                link = product.get("link", "")
-                if isinstance(link, str) and link.startswith(("https://", "http://")):
-                    st.link_button("🛒 BUY NOW — CROMA", link, use_container_width=True)
-                highlights = product.get("highlights", [])
-                if highlights:
-                    with st.expander("Product Highlights"):
-                        if isinstance(highlights, list):
-                            for item in highlights:
-                                st.write("•", item)
-                        else:
-                            st.write(highlights)
+    render_product_grid(products, query)
 
 # =====================================================
 # COMBINED RETAILER RESULTS (Amazon India • Flipkart • Reliance Digital • Croma)
@@ -976,20 +1076,21 @@ def show_mcp_results(products, query, error=None, status=None):
     st.caption(f"Live retailer search: {query}")
     # Clear per-retailer status so a retailer with no data is never presented as successful.
     if status:
-        status_cols = st.columns(len(ALL_RETAILER_LABELS))
-        for col, label in zip(status_cols, ALL_RETAILER_LABELS):
+        chips = []
+        for label in ALL_RETAILER_LABELS:
             info = status.get(label)
-            with col:
-                if info is None:
-                    st.info(f"{label}: not searched")
-                elif info.get("count"):
-                    success_box(f"{label}: {info['count']} listing(s)")
-                elif info.get("error"):
-                    st.warning(f"{label}: no results (search error)")
-                else:
-                    st.info(f"{label}: no matching listings found")
+            if info is None:
+                cls, txt = "", "not searched"
+            elif info.get("count"):
+                cls, txt = "ok", f"{info['count']} listing(s)"
+            elif info.get("error"):
+                cls, txt = "err", "no results (search error)"
+            else:
+                cls, txt = "", "no matching listings found"
+            chips.append(f'<div class="st-chip {cls}"><b>{html.escape(label)}</b><span>{txt}</span></div>')
+        st.markdown('<div class="st-row">' + "".join(chips) + '</div>', unsafe_allow_html=True)
     if products:
-        show_live_results(products, query)
+        show_live_results(products, query, controls=True)
     else:
         st.warning("No retailer-filtered product listings were returned.")
     diagnostics = []
@@ -1029,35 +1130,33 @@ def run_product_search(query):
     return results
 
 # =====================================================
-# SIDEBAR
+# TOP NAVIGATION (replaces the sidebar)
 # =====================================================
-with st.sidebar:
-    st.markdown("## 🛒 BharatCompare")
-    st.caption("INDIA'S PRODUCT PRICE INTELLIGENCE")
-    st.divider()
-    menu = st.radio("MAIN MENU", ["🏠 Home", "🔍 Compare Products", "🔥 Best Deals", "📊 Price History", "❤️ Wishlist", "ℹ️ About"])
-    st.divider()
-    st.markdown("### 🌐 Supported Platforms")
-    for platform_name in PLATFORMS.values():
-        st.write("🟢", platform_name)
-    st.divider()
-    st.caption("Version 1.5.0 | PriceInIndia MCP + Croma Integration")
+st.markdown("""\
+<div class="topbar"><div class="brand-name">🛒 Bharat<b>Compare</b></div><div class="top-tag">INDIA'S PRODUCT PRICE INTELLIGENCE</div></div>
+<div class="tricolor"></div>
+""", unsafe_allow_html=True)
+menu = st.radio("MAIN MENU", ["🏠 Home", "🔍 Compare Products", "🔥 Best Deals", "📊 Price History", "❤️ Wishlist", "ℹ️ About"],
+                horizontal=True, label_visibility="collapsed", key="main_menu")
 
 # =====================================================
 # HOME PAGE
 # =====================================================
 if menu == "🏠 Home":
     st.markdown("""\
-    <div class="hero">
-      <div class="hero-tag">SMART SHOPPING FOR EVERY INDIAN</div>
-      <div class="hero-title">Don't Pay More.<br><span class="highlight">Find The Best Deal.</span></div>
+    <div class="hero2">
+      <div class="hero2-tag">SMART SHOPPING FOR EVERY INDIAN</div>
+      <div class="hero2-title">Don't Pay More.<br><span>Find The Best Deal.</span></div>
       <p>Compare products and prices across Amazon India, Flipkart, Reliance Digital and Croma.</p>
     </div>
     """, unsafe_allow_html=True)
-    st.markdown("## 🔍 Compare Any Product")
     with st.form("home_search_form"):
-        home_query = st.text_input("Product Name", placeholder="Example: Samsung Galaxy S25 256GB")
-        home_search = st.form_submit_button("🔎 SEARCH LIVE PRICES", use_container_width=True)
+        search_col, button_col = st.columns([4, 1.3])
+        with search_col:
+            home_query = st.text_input("Product Name", placeholder="Example: Samsung Galaxy S25 256GB", label_visibility="collapsed")
+        with button_col:
+            home_search = st.form_submit_button("🔎 SEARCH LIVE PRICES", use_container_width=True, type="primary")
+    st.markdown("<div class='store-strip'><span>Compare across</span><b>Amazon India</b><b>Flipkart</b><b>Reliance Digital</b><b>Croma</b></div>", unsafe_allow_html=True)
     if home_search:
         st.session_state.custom_affiliate_url = ""
         st.session_state.live_results = []
@@ -1067,8 +1166,21 @@ if menu == "🏠 Home":
             st.warning("Please enter a product name.")
         else:
             run_product_search(home_query.strip())
+    st.markdown("<div class='chiplabel'>🔥 Popular searches</div>", unsafe_allow_html=True)
+    pop_cols = st.columns(len(POPULAR_SEARCHES))
+    for pop_index, (pop_col, pop_query) in enumerate(zip(pop_cols, POPULAR_SEARCHES)):
+        if pop_col.button(pop_query, key=f"pop_{pop_index}", use_container_width=True):
+            run_product_search(pop_query)
     if st.session_state.mcp_query:
         show_mcp_results(st.session_state.mcp_results, st.session_state.mcp_query, st.session_state.mcp_error, st.session_state.retailer_status)
+    else:
+        st.markdown("""\
+        <div class="how">
+          <div><b>1 • Search</b>Type a product name, or paste a shopping link on the Compare page.</div>
+          <div><b>2 • We scan 4 stores</b>Amazon India, Flipkart, Reliance Digital and Croma are checked live.</div>
+          <div><b>3 • Buy at the lowest price</b>See Great / Fair / Pricey tags and price graphs, then tap BUY NOW.</div>
+        </div>
+        """, unsafe_allow_html=True)
     st.markdown("---")
     st.markdown("## ⚡ Powerful Features")
     feature_data = [
@@ -1100,7 +1212,7 @@ elif menu == "🔍 Compare Products":
         st.markdown("### 🔎 Search Product")
         with st.form("live_product_search"):
             product_name = st.text_input("Product Name", placeholder="Example: iPhone 16 128GB")
-            search_button = st.form_submit_button("🔍 SEARCH LIVE PRODUCTS", use_container_width=True)
+            search_button = st.form_submit_button("🔍 SEARCH LIVE PRODUCTS", use_container_width=True, type="primary")
         if search_button:
             st.session_state.custom_affiliate_url = ""
             st.session_state.live_results = []
@@ -1116,7 +1228,7 @@ elif menu == "🔍 Compare Products":
     else:
         st.markdown("### 🔗 Analyze Shopping URL")
         compare_url = st.text_input("Enter Product URL", value=st.session_state.product_url, placeholder="https://www.amazon.in/...")
-        if st.button("ANALYZE PRODUCT URL", use_container_width=True):
+        if st.button("ANALYZE PRODUCT URL", use_container_width=True, type="primary"):
             st.session_state.live_results = []
             st.session_state.croma_results = []
             st.session_state.croma_error = ""
@@ -1253,7 +1365,7 @@ if st.session_state.search_history:
             st.write(item)
 
 st.markdown("""\
-<div class="footer"><b>Bharat Price Compare</b><br>Smart Shopping. Better Savings.<br><br>Made for India 🇮🇳<br><br>© 2026 Bharat Price Compare. All Rights Reserved.</div>
+<div class="footer"><b>Bharat Price Compare</b><br>Smart Shopping. Better Savings.<br><br>Made for India 🇮🇳<br><br>Supported platforms: Flipkart • Amazon India • Reliance Digital • Croma<br>Version 1.6.0 | PriceInIndia MCP + Croma Integration<br><br>© 2026 Bharat Price Compare. All Rights Reserved.</div>
 """, unsafe_allow_html=True)
 st.markdown("---")
 st.markdown("<h3 style='text-align:center;'>Affiliate Disclosure</h3>", unsafe_allow_html=True)
