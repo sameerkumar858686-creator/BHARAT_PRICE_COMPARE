@@ -1068,7 +1068,6 @@ def show_live_results(products, query, controls=False):
             for name, price in sorted(best_by_store.items(), key=lambda kv: kv[1]))
         st.markdown(f'<div class="chiplabel">Best price at each store</div><div class="bs-row">{chips}</div>', unsafe_allow_html=True)
         success_box(f"Lowest listed price: ₹{lowest['price']:,.0f} at {lowest.get('source','Unknown seller')}")
-    show_price_charts(view)
     st.markdown("### 📊 Price Comparison")
     render_product_grid(view, query)
 
